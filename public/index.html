@@ -202,6 +202,22 @@
       .rule-grid .number-field { justify-content: space-between; }
       .rule-grid .number-field input { margin-left: auto; }
     }
+    .team-field { grid-template-columns: 1.25rem minmax(0, 1fr) 40px 40px 40px; gap: 4px; }
+    .order-btn { padding: 0; min-width: 36px; }
+    .competition-settings { display: grid; gap: 12px; margin: 16px 0; }
+    .competition-settings select { font: inherit; min-height: 44px; padding: 7px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); background: var(--surface); }
+    .competition-settings label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .order-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 5px; }
+    .order-list li { display: flex; align-items: center; gap: 5px; }
+    .order-list li span { flex: 1; overflow-wrap: anywhere; }
+    .event-panel { grid-column: 1 / -1; overflow-x: auto; }
+    .event-panel h2 { margin-bottom: 10px; }
+    .event-panel table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    .event-panel td,.event-panel th { padding: 8px 5px; border-bottom: 1px solid var(--line); text-align: left; }
+    .event-panel summary { cursor: pointer; margin-top: 10px; }
+    .event-panel p { margin: 8px 0; }
+    .preview-card .order-btn { min-height: 36px; }
+    @media(max-width:400px){ .mode-switch button { padding: 6px 9px; } .team-field { grid-template-columns: 1rem minmax(0,1fr) 36px 36px 36px; } }
   </style>
 </head>
 <body>
@@ -216,13 +232,14 @@
       <div class="setup-heading">
         <h2>チーム設定</h2>
         <div class="mode-switch" role="group" aria-label="チーム作成方法">
-          <button id="mode-manual" type="button" aria-pressed="true">手動</button>
-          <button id="mode-auto" type="button" aria-pressed="false">自動</button>
+          <button id="mode-individual" type="button" aria-pressed="false">個人</button>
+          <button id="mode-manual" type="button" aria-pressed="true">チーム手動</button>
+          <button id="mode-auto" type="button" aria-pressed="false">チーム自動</button>
         </div>
       </div>
 
       <div id="manual-area">
-        <h2>チーム（投球順）</h2>
+        <h2 id="entrant-heading">チーム（投球順）</h2>
         <ol id="team-fields" class="team-fields"></ol>
         <button id="add-team" type="button">チーム追加</button>
       </div>
@@ -240,6 +257,19 @@
         <div id="team-preview" class="team-preview" aria-live="polite"></div>
       </div>
 
+      <div class="competition-settings rule-settings">
+        <label for="competition-format">対戦形式
+          <select id="competition-format">
+            <option value="single">通常戦（全員同時）</option>
+            <option value="tournament">トーナメント</option>
+            <option value="league">総当たり</option>
+          </select>
+        </label>
+        <label class="number-field" for="rank-limit">何位まで決定
+          <input id="rank-limit" type="number" min="1" step="1" value="1" inputmode="numeric">
+        </label>
+        <p id="competition-help" class="team-members"></p>
+      </div>
       <div class="rule-settings">
         <div class="rule-grid">
           <label class="number-field" for="target-score">目標得点
@@ -260,7 +290,7 @@
     <section id="game" class="game" aria-label="試合" hidden>
       <div class="panel scoreboard">
         <table aria-label="得点表">
-          <thead><tr><th scope="col">チーム</th><th scope="col">得点</th><th scope="col">連続ミス</th></tr></thead>
+          <thead><tr><th id="entrant-column" scope="col">チーム</th><th scope="col">得点</th><th scope="col">連続ミス</th></tr></thead>
           <tbody id="scoreboard"></tbody>
         </table>
       </div>
@@ -276,6 +306,11 @@
           <button id="undo" type="button">1操作戻す</button>
           <button id="next-game" class="primary" type="button" hidden>次の試合</button>
         </div>
+        <details id="game-order" class="game-rule-panel">
+          <summary>投球順を変更</summary>
+          <p class="team-members">現在の投球者は変えず、次の投球から反映します。</p>
+          <ol id="game-order-list" class="order-list"></ol>
+        </details>
         <details id="game-rules" class="game-rule-panel">
           <summary>ルール変更</summary>
           <form id="game-rules-form" novalidate>
@@ -296,6 +331,7 @@
           </form>
         </details>
       </section>
+      <section id="event-panel" class="panel event-panel" hidden aria-live="polite"></section>
       <details id="history" class="panel log" hidden>
         <summary>操作履歴</summary>
         <ol id="history-list"></ol>
@@ -307,6 +343,8 @@
     <li class="team-field">
       <span class="team-order" aria-hidden="true"></span>
       <input type="text" maxlength="40" autocomplete="off">
+      <button class="order-btn move-up" type="button">↑</button>
+      <button class="order-btn move-down" type="button">↓</button>
       <button class="remove-team" type="button">×</button>
     </li>
   </template>
@@ -343,7 +381,115 @@
     const resetInput = byId("reset-score");
     const gameRules = byId("game-rules");
     const gameRulesForm = byId("game-rules-form");
+    const formatInput=byId("competition-format"), rankInput=byId("rank-limit");
     let state = load();
+    const entrantWord=()=>state.mode==="individual"?"選手":"チーム";
+    const fallbackName=i=>entrantWord()+(i+1);
+    const memberLists=()=>state.event&&(state.event.current||state.event.lastMatch)?(state.event.current||state.event.lastMatch).ids.map(id=>state.event.entrants[id].members):state.assignments;
+    function moveItem(list,i,j){if(j>=0&&j<list.length)[list[i],list[j]]=[list[j],list[i]];}
+    function orderButton(direction,disabled,action,label){
+      const b=document.createElement("button");b.type="button";b.className="order-btn";b.textContent=direction;b.disabled=disabled;b.setAttribute("aria-label",label);b.addEventListener("click",action);return b;
+    }
+    function createEvent(format, entrants, limit) {
+  const ids=entrants.map((_,i)=>i);
+  const e={format,entrants,limit,results:[],placements:[],groups:[],group:null,pending:[],current:null,finished:false};
+  if(format==="league") {
+    // Circle method: each pair once, alternating home order.
+    const ring=ids.slice(); if(ring.length%2)ring.push(null);
+    for(let round=0;round<ring.length-1;round++){
+      for(let i=0;i<ring.length/2;i++){
+        const a=ring[i],b=ring[ring.length-1-i];
+        if(a!==null&&b!==null)e.pending.push({ids:(round+i)%2?[b,a]:[a,b],label:"第"+(round+1)+"節"});
+      }
+      ring.splice(1,0,ring.pop());
+    }
+  } else e.groups.push({ids,rank:1});
+  advanceEvent(e);
+  return e;
+}
+    function advanceEvent(e) {
+  if(e.format==="league"){
+    e.current=e.pending.shift()||null;e.finished=!e.current;return;
+  }
+  while(!e.pending.length){
+    if(e.group){
+      const g=e.group;
+      const matches=e.results.slice(g.start);
+      const winners=(g.bye===null?[]:[g.bye]).concat(matches.map(m=>m.winner));
+      const losers=matches.map(m=>m.ids.find(id=>id!==m.winner));
+      e.groups.push({ids:winners,rank:g.rank},{ids:losers,rank:g.rank+winners.length});
+      e.group=null;
+    }
+    e.groups.sort((a,b)=>a.rank-b.rank);
+    const g=e.groups.shift();
+    if(!g){e.current=null;e.finished=true;return;}
+    if(!g.ids.length||g.rank>e.limit)continue;
+    if(g.ids.length===1){e.placements.push({id:g.ids[0],rank:g.rank});continue;}
+    const ids=g.ids.slice();
+    const bye=ids.length%2?ids.shift():null;
+    e.group={rank:g.rank,bye,start:e.results.length};
+    for(let i=0;i<ids.length;i+=2)e.pending.push({ids:ids.slice(i,i+2),label:g.rank+"〜"+(g.rank+g.ids.length-1)+"位決定戦"});
+  }
+  e.current=e.pending.shift();
+}
+    function standings(e) {
+  if(e.format==="tournament")return e.placements.slice().sort((a,b)=>a.rank-b.rank);
+  const rows=e.entrants.map((_,id)=>({id,played:0,wins:0,losses:0,points:0,against:0,diff:0,rank:null}));
+  for(const m of e.results){
+    for(let i=0;i<2;i++){
+      const a=rows[m.ids[i]];a.played++;a.points+=m.scores[i];a.against+=m.scores[1-i];
+      if(m.winner===a.id)a.wins++;else a.losses++;
+    }
+  }
+  rows.forEach(a=>a.diff=a.points-a.against);
+  rows.sort((a,b)=>b.wins-a.wins||b.diff-a.diff||b.points-a.points||a.id-b.id);
+  rows.forEach((a,i)=>{const p=rows[i-1];a.rank=p&&p.wins===a.wins&&p.diff===a.diff&&p.points===a.points?p.rank:i+1;});
+  return rows;
+}
+    function replayGame(state) {
+  const teams=state.names.map((name,index)=>({name,index,score:0,misses:0,out:false,playerTurns:0,rank:null}));
+  const memberLists=state.event&&(state.event.current||state.event.lastMatch)?(state.event.current||state.event.lastMatch).ids.map(id=>state.event.entrants[id].members):state.assignments;
+  const membersFor=i=>state.mode==="auto"&&memberLists[i];
+  const limit=state.event?1:Math.max(1,Math.min(state.rankLimit||1,teams.length));
+  let rules={...state.gameRules}, order=teams.map(t=>t.index),turn=0,winner=null,ended=false;
+  const entries=[], placed=[], eliminated=[];
+  const award=t=>{t.rank=placed.length+1;placed.push(t);if(t.rank===1&&!t.out)winner=t;};
+  const activeTeams=()=>teams.filter(t=>!t.out&&t.rank===null);
+  function finishIfNeeded(){
+    const remaining=activeTeams();
+    if(placed.length<limit&&remaining.length===1)award(remaining[0]);
+    if(!activeTeams().length){
+      for(const t of eliminated.slice().reverse())if(placed.length<limit)award(t);
+      ended=true;
+    }
+    if(placed.length>=limit)ended=true;
+  }
+  for(const action of state.actions){
+    if(ended)break;
+    if(action.type==="rules"){rules={...action.rules};entries.push({type:"rules",rules:{...rules}});continue;}
+    if(action.type==="order"){order=action.order.slice();entries.push({type:"order",names:order.map(i=>teams[i].name)});continue;}
+    const team=teams[turn],members=membersFor(turn);
+    const player=Array.isArray(members)&&members.length?members[team.playerTurns%members.length]:"";
+    team.playerTurns++;
+    if(action.type==="skip")entries.push({type:"skip",name:team.name,player,total:team.score});
+    else{
+      const points=action.points;
+      team.misses=points===0?team.misses+1:0;team.score+=points;
+      if(team.score>rules.targetScore)team.score=rules.resetScore;
+      if(team.misses>=rules.missLimit){team.score=0;team.out=true;eliminated.push(team);}
+      entries.push({type:"throw",name:team.name,player,points,total:team.score,out:team.out});
+      if(!team.out&&team.score===rules.targetScore)award(team);
+      finishIfNeeded();
+    }
+    if(!ended){
+      let pos=order.indexOf(turn);
+      do{pos=(pos+1)%order.length;turn=order[pos];}while(teams[turn].out||teams[turn].rank!==null);
+    }
+  }
+  const active=teams[turn],members=membersFor(turn);
+  const nextPlayer=Array.isArray(members)&&members.length?members[active.playerTurns%members.length]:"";
+  return {teams,entries,active,nextPlayer,winner,ended,rules,order};
+}
 
     function rulesValid(rules) {
       return Number.isSafeInteger(rules.targetScore) &&
@@ -365,6 +511,7 @@
         actions: [],
         started: false,
         mode: "manual",
+        format: "single", rankLimit: 1, event: null,
         rosterText: "",
         teamCount: 2,
         assignments: [],
@@ -401,6 +548,7 @@
               (action.type === "throw" && Number.isInteger(action.points) &&
                 action.points >= 0 && action.points <= MAX_THROW) ||
               action.type === "skip" ||
+              (action.type === "order" && Array.isArray(action.order) && action.order.length===saved.names.length && new Set(action.order).size===saved.names.length && action.order.every(i=>Number.isInteger(i)&&i>=0&&i<saved.names.length)) ||
               (action.type === "rules" && rulesValid(action.rules))
             ))) return fallback;
         } else if (Array.isArray(saved.throws) &&
@@ -421,7 +569,10 @@
           manualNames,
           actions,
           started: saved.started,
-          mode: saved.mode === "auto" ? "auto" : "manual",
+          mode: ["auto","individual"].includes(saved.mode)?saved.mode:"manual",
+          format: ["league","tournament"].includes(saved.format)?saved.format:"single",
+          rankLimit: Number.isSafeInteger(saved.rankLimit)&&saved.rankLimit>=1?saved.rankLimit:1,
+          event: saved.event&&["league","tournament"].includes(saved.event.format)&&Array.isArray(saved.event.entrants)&&Array.isArray(saved.event.results)&&Array.isArray(saved.event.pending)&&Array.isArray(saved.event.groups)&&Array.isArray(saved.event.placements)&&(saved.event.finished||Array.isArray(saved.event.current?.ids))?saved.event:null,
           rosterText: typeof saved.rosterText === "string" ? saved.rosterText : "",
           teamCount: Number.isSafeInteger(saved.teamCount) && saved.teamCount >= 2
             ? saved.teamCount : 2,
@@ -505,7 +656,12 @@
           li.textContent = member;
           list.append(li);
         }
-        card.append(title, list);
+        const controls=document.createElement("div");
+        controls.append(orderButton("↑",index===0,()=>{moveItem(state.assignments,index,index-1);save();renderPreview();},"チームを前へ"),orderButton("↓",index===state.assignments.length-1,()=>{moveItem(state.assignments,index,index+1);save();renderPreview();},"チームを後ろへ"));
+        Array.from(list.children).forEach((li,i)=>{
+          li.append(" ",orderButton("↑",i===0,()=>{moveItem(members,i,i-1);save();renderPreview();},"選手を前へ"),orderButton("↓",i===members.length-1,()=>{moveItem(members,i,i+1);save();renderPreview();},"選手を後ろへ"));
+        });
+        card.append(title, controls, list);
         return card;
       });
       area.append(...cards);
@@ -524,7 +680,16 @@
       const auto = state.mode === "auto";
       byId("manual-area").hidden = auto;
       byId("auto-area").hidden = !auto;
-      byId("mode-manual").setAttribute("aria-pressed", String(!auto));
+      byId("mode-manual").setAttribute("aria-pressed", String(state.mode==="manual"));
+      byId("mode-individual").setAttribute("aria-pressed",String(state.mode==="individual"));
+      byId("entrant-heading").textContent=entrantWord()+"（投球順）";
+      byId("add-team").textContent=entrantWord()+"追加";
+      byId("entrant-column").textContent=entrantWord();
+      const count=auto?Math.max(2,Number.isSafeInteger(state.teamCount)?state.teamCount:2):state.manualNames.length;
+      rankInput.max=count;
+      state.rankLimit=Math.max(1,Math.min(count,state.rankLimit));
+      rankInput.value=state.rankLimit;
+      byId("competition-help").textContent=state.format==="league"?"全組合せを1回ずつ対戦。勝数・得失点差・総得点で順位を決定（同点は同順位）。":state.format==="tournament"?"2者対戦。必要な順位まで勝者側・敗者側の順位決定戦を実施。奇数の場合は先頭が不戦進出。":"50点などの目標到達順に順位を決定。指定順位が決まるまで継続します。";
       byId("mode-auto").setAttribute("aria-pressed", String(auto));
       byId("shuffle").disabled = !validTeamCount();
       byId("start-game").disabled = !rulesValid(
@@ -546,19 +711,24 @@
         row.querySelector(".team-order").textContent = index + 1;
         const input = row.querySelector("input");
         input.value = name;
-        input.placeholder = defaultName(index);
+        input.placeholder = fallbackName(index);
         input.setAttribute("aria-label", (index + 1) + "番目のチーム名");
         input.addEventListener("input", () => {
           state.manualNames[index] = input.value;
           save();
         });
-        const remove = row.querySelector("button");
+        for(const [cls,delta] of [[".move-up",-1],[".move-down",1]]){
+          const b=row.querySelector(cls);b.disabled=index+delta<0||index+delta>=state.manualNames.length;
+          b.setAttribute("aria-label",(index+1)+"番目を"+(delta<0?"前":"後ろ")+"へ");
+          b.addEventListener("click",()=>{moveItem(state.manualNames,index,index+delta);save();renderManual();});
+        }
+        const remove = row.querySelector(".remove-team");
         remove.setAttribute("aria-label", (index + 1) + "番目のチームを削除");
         remove.disabled = state.manualNames.length <= 2;
         remove.addEventListener("click", () => {
           state.manualNames.splice(index, 1);
           save();
-          renderManual();
+          renderManual(); refreshForm();
           teamFields.children[Math.min(index, state.manualNames.length - 1)]
             .querySelector("input").focus();
         });
@@ -568,6 +738,7 @@
 
     function renderSetup() {
       renderManual();
+      formatInput.value=state.format;
       playersInput.value = state.rosterText;
       teamCountInput.value = state.teamCount;
       missLimitInput.value = state.missLimit;
@@ -577,79 +748,22 @@
       refreshForm();
     }
 
-    function replay() {
-      const teams = state.names.map(name => ({
-        name, score: 0, misses: 0, out: false, playerTurns: 0
-      }));
-      let rules = { ...state.gameRules };
-      const entries = [];
-      let turn = 0;
-      let winner = null;
-      let ended = false;
-      for (const action of state.actions) {
-        if (ended) break;
+    function replay(){return replayGame(state);}
 
-        if (action.type === "rules") {
-          rules = { ...action.rules };
-          entries.push({ type: "rules", rules: { ...rules } });
-          continue;
-        }
-        const team = teams[turn];
-        const members = state.mode === "auto" && state.assignments[turn];
-        const player = Array.isArray(members) && members.length ?
-          members[team.playerTurns % members.length] : "";
-        team.playerTurns++;
-
-        if (action.type === "skip") {
-          entries.push({ type: "skip", name: team.name, player, total: team.score });
-        } else {
-          const points = action.points;
-          team.misses = points === 0 ? team.misses + 1 : 0;
-          team.score += points;
-          if (team.score > rules.targetScore) team.score = rules.resetScore;
-          const out = team.misses >= rules.missLimit;
-          if (out) {
-            team.score = 0;
-            team.out = true;
-          }
-          entries.push({ type: "throw", name: team.name, player,
-            points, total: team.score, out });
-          if (!out && team.score === rules.targetScore) {
-            winner = team;
-            ended = true;
-            break;
-          }
-          const remaining = teams.filter(candidate => !candidate.out);
-          if (remaining.length <= 1) {
-            winner = remaining[0] || null;
-            ended = true;
-            break;
-          }
-        }
-        do {
-          turn = (turn + 1) % teams.length;
-        } while (teams[turn].out);
-      }
-      const active = teams[turn];
-      const members = state.mode === "auto" && state.assignments[turn];
-      const nextPlayer = Array.isArray(members) && members.length ?
-        members[active.playerTurns % members.length] : "";
-      return { teams, entries, active, nextPlayer, winner, ended, rules };
-    }
-
-    function renderScoreboard(teams, active, winner, rules) {
-      const rows = teams.map((team, index) => {
+    function renderScoreboard(teams, active, winner, rules, ended, order) {
+      const rows = order.map(index => {
+        const team=teams[index];
         const row = byId("score-row").content.firstElementChild.cloneNode(true);
         row.querySelector(".team-name").textContent = team.name;
         row.querySelector(".score").textContent = team.score;
-        const members = state.mode === "auto" && state.assignments[index];
+        const members = state.mode === "auto" && memberLists()[index];
         row.querySelector(".team-members").textContent = members ? members.join("・") : "";
         const label = row.querySelector(".row-label");
         const misses = row.querySelector(".misses");
-        if (team === winner) {
+        if (team.rank!==null) {
           row.dataset.state = "winner";
-          label.textContent = "勝利";
-        } else if (!winner && team === active && !team.out) {
+          label.textContent = team.rank+"位"+(team.out?"（失格）":"");
+        } else if (!ended && team === active && !team.out) {
           row.dataset.state = "active";
           label.textContent = "投球中";
         }
@@ -682,6 +796,8 @@
           const r = entry.rules;
           values = [index + 1, "ルール変更",
             "目標" + r.targetScore + " / 超過" + r.resetScore + " / ミス" + r.missLimit + "回"];
+        } else if(entry.type==="order"){
+          values=[index+1,"投球順変更",entry.names.join(" → ")];
         } else {
           values = [index + 1, entry.name + (entry.player ? " / " + entry.player : ""),
             entry.type === "skip" ? "スキップ" :
@@ -708,15 +824,25 @@
     function renderGame() {
       const result = replay();
       const { teams, entries, active, nextPlayer, winner, ended, rules } = result;
-      renderScoreboard(teams, active, winner, rules);
-      byId("turn-label").textContent = winner ? "勝利" : ended ? "試合終了" : "次の投球者";
-      byId("turn-name").textContent = winner ? winner.name :
-        ended ? "全チーム失格" : active.name;
+      const complete=Boolean(state.event?.finished);
+      renderScoreboard(teams, active, winner, rules, ended, result.order);
+      byId("entrant-column").textContent=entrantWord();
+      byId("game-order").hidden=ended||complete;
+      const list=byId("game-order-list");
+      list.replaceChildren(...result.order.map((id,i)=>{
+        const li=document.createElement("li"),name=document.createElement("span");name.textContent=teams[id].name+(id===active.index?"（現在）":"");li.append(name);
+        for(const [delta,arrow] of [[-1,"↑"],[1,"↓"]])li.append(orderButton(arrow,i+delta<0||i+delta>=result.order.length,()=>{const order=result.order.slice();moveItem(order,i,i+delta);registerAction({type:"order",order});},"投球順を"+(delta<0?"前":"後ろ")+"へ"));
+        return li;
+      }));
+      byId("turn-label").textContent = complete?"大会終了":ended?"試合終了":"次の投球者";
+      byId("turn-name").textContent = complete?"最終結果を確認":ended?(winner?winner.name+"（1位）":"試合終了"):active.name;
       byId("turn-player").textContent = ended ? "" : nextPlayer;
       keypad.hidden = ended;
       skipTurn.hidden = ended;
-      nextGame.hidden = !ended;
-      undo.disabled = state.actions.length === 0;
+      nextGame.hidden = !ended && !complete;
+      nextGame.textContent=complete?"同じ設定で新大会":state.event?"結果確定・次へ":"次の試合";
+      undo.disabled = complete||state.actions.length === 0;
+      renderEvent();
       gameRules.hidden = ended;
       if (ended) gameRules.open = false;
       if (!gameRules.open) fillGameRules(rules);
@@ -732,33 +858,60 @@
       else renderSetup();
     }
 
-    function startGame() {
-      const rules = readRules(targetInput, resetInput, missLimitInput);
-      // During a finished game, the setup fields are not visible;
-      // current saved defaults must be used for the following game.
-      const freshRules = state.started
-        ? toRules(state.targetScore, state.resetScore, state.missLimit)
-        : rules;
-      if (!rulesValid(freshRules)) return;
-      Object.assign(state, freshRules);
-      state.gameRules = { ...freshRules };
-
-      if (state.mode === "auto") {
-        if (!validTeamCount()) return;
-        if (!validAssignments() && !shuffleTeams()) return;
-        state.names = state.assignments.map((_, index) => defaultName(index));
-      } else {
-        state.manualNames = state.manualNames.map((name, index) =>
-          name.trim() || defaultName(index));
-        state.names = state.manualNames.slice();
+    function renderEvent(){
+      const panel=byId("event-panel"),e=state.event;
+      panel.hidden=!e;if(!e)return;
+      panel.replaceChildren();
+      const h=document.createElement("h2");h.textContent=(e.format==="league"?"総当たり":"トーナメント")+(e.finished?"・最終順位":"・大会進行");panel.append(h);
+      const p=document.createElement("p");p.textContent=e.finished?"全試合終了":("確定 "+e.results.length+"試合 / "+e.current.label+"："+e.current.ids.map(i=>e.entrants[i].name).join(" vs "));panel.append(p);
+      if(e.format==="tournament"&&e.group?.bye!==null&&e.group?.bye!==undefined){const b=document.createElement("p");b.textContent="この順位決定戦の不戦進出："+e.entrants[e.group.bye].name;panel.append(b);}
+      const table=document.createElement("table");
+      const add=(values,head=false)=>{const tr=document.createElement("tr");for(const v of values){const td=document.createElement(head?"th":"td");td.textContent=v;if(head)td.scope="col";tr.append(td);}table.append(tr);};
+      add(e.format==="league"?["順位","参加者","試合","勝","負","得失点差","総得点"]:["順位","参加者"],true);
+      const rows=standings(e);
+      for(const a of rows){
+        if(e.finished&&a.rank>e.limit)continue;
+        add(e.format==="league"?[e.finished?a.rank:"暫定 "+a.rank,e.entrants[a.id].name,a.played,a.wins,a.losses,a.diff,a.points]:[a.rank,e.entrants[a.id].name]);
       }
-      state.started = true;
-      state.actions = [];
-      history.open = false;
-      gameRules.open = false;
-      save();
-      renderView();
-      keypad.firstElementChild.focus();
+      panel.append(table);
+      const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="対戦一覧・結果（"+e.results.length+"試合）";details.append(summary);
+      const ol=document.createElement("ol");
+      for(const m of e.results){const li=document.createElement("li");li.textContent=m.ids.map((id,i)=>e.entrants[id].name+" "+m.scores[i]+"点").join(" – ")+" / 勝者："+e.entrants[m.winner].name;ol.append(li);}
+      for(const m of [e.current,...e.pending].filter(Boolean)){const li=document.createElement("li");li.textContent=m.ids.map(id=>e.entrants[id].name).join(" vs ")+"（"+m.label+"・未確定）";ol.append(li);}
+      details.append(ol);panel.append(details);
+    }
+    function beginMatch(){
+      if(state.event?.current)state.names=state.event.current.ids.map(id=>state.event.entrants[id].name);
+      state.gameRules=toRules(state.targetScore,state.resetScore,state.missLimit);
+      state.actions=[];state.started=true;history.open=false;gameRules.open=false;byId("game-order").open=false;
+      save();renderView();keypad.firstElementChild.focus();
+    }
+    function startGame(){
+      const freshRules=state.started?toRules(state.targetScore,state.resetScore,state.missLimit):readRules(targetInput,resetInput,missLimitInput);
+      if(!rulesValid(freshRules))return;
+      Object.assign(state,freshRules);
+      let entrants;
+      if(state.mode==="auto"){
+        if(!validTeamCount())return;
+        if(!validAssignments()&&!shuffleTeams())return;
+        entrants=state.assignments.map((members,i)=>({name:defaultName(i),members:members.slice()}));
+      }else{
+        state.manualNames=state.manualNames.map((name,i)=>name.trim()||fallbackName(i));
+        entrants=state.manualNames.map(name=>({name,members:[]}));
+      }
+      state.rankLimit=Math.max(1,Math.min(state.rankLimit,entrants.length));
+      state.names=entrants.map(e=>e.name);
+      state.event=state.format==="single"?null:createEvent(state.format,entrants,state.rankLimit);
+      beginMatch();
+    }
+    function advanceMatch(){
+      if(!state.event||state.event.finished){startGame();return;}
+      const result=replay(),e=state.event;
+      if(!result.ended||!result.winner)return;
+      e.results.push({...e.current,winner:e.current.ids[result.winner.index],scores:result.teams.map(t=>t.score)});
+      advanceEvent(e);
+      if(e.finished){e.lastMatch=e.results[e.results.length-1];save();renderGame();return;}
+      beginMatch();
     }
 
     function registerAction(action) {
@@ -782,28 +935,34 @@
 
     byId("add-team").addEventListener("click", () => {
       let index = state.manualNames.length;
-      while (state.manualNames.includes(defaultName(index))) index++;
-      state.manualNames.push(defaultName(index));
+      while (state.manualNames.includes(fallbackName(index))) index++;
+      state.manualNames.push(fallbackName(index));
       save();
-      renderManual();
+      renderManual(); refreshForm();
       teamFields.lastElementChild.querySelector("input").select();
     });
 
     byId("mode-manual").addEventListener("click", () => {
-      state.mode = "manual"; save(); refreshForm();
+      state.mode = "manual"; renderManual(); refreshForm(); save();
     });
+    byId("mode-individual").addEventListener("click",()=>{
+      state.mode="individual";state.manualNames=state.manualNames.map((n,i)=>/^チーム[0-9]+$/.test(n)?"選手"+(i+1):n);
+      renderManual();refreshForm();save();
+    });
+    formatInput.addEventListener("change",()=>{state.format=formatInput.value;refreshForm();save();});
+    rankInput.addEventListener("change",()=>{const n=Number(rankInput.value);if(Number.isSafeInteger(n)&&n>=1)state.rankLimit=n;refreshForm();save();});
     byId("mode-auto").addEventListener("click", () => {
-      state.mode = "auto"; save(); refreshForm(); playersInput.focus();
+      state.mode = "auto"; refreshForm(); save(); playersInput.focus();
     });
     playersInput.addEventListener("input", () => {
       state.rosterText = playersInput.value;
       state.assignments = [];
-      save(); renderPreview(); refreshForm();
+      renderPreview(); refreshForm(); save();
     });
     teamCountInput.addEventListener("input", () => {
       state.teamCount = teamCountInput.value === "" ? NaN : Number(teamCountInput.value);
       state.assignments = [];
-      save(); renderPreview(); refreshForm();
+      renderPreview(); refreshForm(); save();
     });
     for (const [input, key] of [
       [missLimitInput, "missLimit"],
@@ -825,6 +984,7 @@
 
     setup.addEventListener("submit", event => {
       event.preventDefault();
+      const n=Number(rankInput.value);if(Number.isSafeInteger(n)&&n>=1)state.rankLimit=Math.min(n,Number(rankInput.max));
       if (!byId("start-game").disabled) startGame();
     });
 
@@ -853,7 +1013,7 @@
     });
 
     undo.addEventListener("click", () => {
-      if (!state.started || state.actions.length === 0) return;
+      if (!state.started || state.event?.finished || state.actions.length === 0) return;
       state.actions.pop();
       const { rules } = replay();
       Object.assign(state, rules);
@@ -861,12 +1021,13 @@
       renderGame();
       if (undo.disabled) keypad.firstElementChild.focus();
     });
-    nextGame.addEventListener("click", startGame);
+    nextGame.addEventListener("click", advanceMatch);
 
     editTeams.addEventListener("click", () => {
-      if (state.actions.length && !replay().ended &&
+      if ((state.event&&!state.event.finished||state.actions.length&&!replay().ended) &&
           !window.confirm("進行中の試合を終了して、チーム設定を開きますか？")) return;
       state.started = false;
+      state.event=null;
       state.actions = [];
       save();
       renderView();
