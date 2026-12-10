@@ -130,6 +130,9 @@ function runTests(html){
   const plan=app.tournamentPlan(createEvent("tournament",entrants(4),3));
   check(plan.matchCount===4&&plan.rounds[1].length===2,"4-person final and third place");
   check(plan.nodes.get("TW-1").sources.every(s=>s.kind==="win")&&plan.nodes.get("TL-1").sources.every(s=>s.kind==="loss"),"winner and loser source links");
+  const limited=app.tournamentPlan(createEvent("tournament",entrants(8),1));
+  const complete=app.tournamentPlan(createEvent("tournament",entrants(8),8));
+  check([...limited.nodes].every(([id,m])=>complete.nodes.get(id).label===m.label),"match numbers remain stable when rank range changes");
   return checks;
 }
 console.log("Passed "+runTests(fs.readFileSync(path.join(__dirname,"../public/index.html"),"utf8"))+" checks");

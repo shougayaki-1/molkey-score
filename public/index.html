@@ -294,6 +294,9 @@
     .bracket-scroll { overflow-x: auto; max-width: 100%; padding-bottom: 6px; }
     .bracket-board { width: max-content; min-width: 100%; grid-auto-columns: 244px; }
     .bracket-round { min-height: 100%; }
+    .bracket-card { min-height: 148px; }
+    .choice-card strong { overflow-wrap: anywhere; }
+    .setup-step #competition-preview h3 { margin-top: 0; }
     .bracket-board[data-round-count="2"] { grid-auto-columns: minmax(244px,1fr); width: 100%; }
     .bracket-board[data-round-count="3"] { grid-auto-columns: minmax(244px,1fr); width: 100%; min-width: 760px; }
     .bracket-board[data-round-count="4"] { grid-auto-columns: minmax(244px,1fr); width: 100%; min-width: 1018px; }
@@ -936,8 +939,17 @@
       }
       walk("T",1,e.entrants.length,1,e.entrants.map((_,id)=>({entrant:id})));
       let number=0;
-      for(const round of rounds)for(const g of round)for(const m of g.matches)m.label="試合 "+(++number);
-      return {rounds,groups,nodes,matchCount:number};
+      const full=[];
+      function countNodes(id,size,depth){
+        if(size<2)return;
+        if(!full[depth-1])full[depth-1]=[];
+        for(let i=1;i<=Math.floor(size/2);i++)full[depth-1].push(id+"-"+i);
+        countNodes(id+"W",Math.ceil(size/2),depth+1);
+        countNodes(id+"L",Math.floor(size/2),depth+1);
+      }
+      countNodes("T",e.entrants.length,1);
+      for(const id of full.flat()){number++;if(nodes.has(id))nodes.get(id).label="試合 "+number;}
+      return {rounds,groups,nodes,matchCount:nodes.size};
     }
     function groupLabel(g){
       if(g.size===1)return g.rank+"位";
@@ -949,7 +961,7 @@
     function renderBracket(e){
       const plan=tournamentPlan(e),area=element("div"),legend=element("div","","bracket-legend");
       const routeArrow=()=>{const wrap=element("span");wrap.append(element("span","→ ","bracket-direction-horizontal"),element("span","↓ ","bracket-direction-vertical"));return wrap;};
-      legend.append(element("span","勝者の進出先","route-win"),element("span","敗者の進出先","route-loss"),element("span","同じ試合番号・順位ラベルをたどってください。"));
+      legend.append(element("span","勝者の進出先","route-win"),element("span","敗者の進出先","route-loss"),element("span","同じ試合番号・順位ラベルをたどってください。番号は順位範囲を変えても固定です。"));
       area.append(legend);
       const scroll=element("div","","bracket-scroll"),board=element("div","","bracket-board");
       board.dataset.roundCount=String(plan.rounds.length);
@@ -1046,14 +1058,15 @@
       const options=[["first",1],["second",2],["third",3],["all",count]];
       for(const [name,value] of options){
         const b=byId("rank-"+name);
-        b.hidden=name==="third"&&count<3||name==="all"&&count<=3;
-        b.setAttribute("aria-pressed",String(rank===value&&!(name==="all"&&count<=3)));
+        b.hidden=(name==="second"&&count===2)||(name==="third"&&count<=3);
+        b.setAttribute("aria-pressed",String(!b.hidden&&rank===value));
+        if(name==="all")b.querySelector("strong").textContent="全順位（1〜"+count+"位）";
       }
       byId("custom-rank").hidden=count<=4;
       byId("rank-explanation").textContent=state.format==="league"?"総当たりは全試合を実施します。表示する最終順位の範囲を選びます。":state.format==="tournament"?"上位だけを決めれば試合数を減らせます。必要な順位決定戦を自動で追加します。":"目標得点への到達順で、指定した順位が決まるまで続けます。";
       byId("rank-first-help").textContent=state.format==="league"?"優勝者を表示":"優勝だけ決める";
-      byId("rank-second-help").textContent=state.format==="tournament"?"決勝まで。3位決定戦なし":"上位2組の順位";
-      byId("rank-third-help").textContent=state.format==="tournament"?"必要なら3位決定戦を追加":"上位3組の順位";
+      byId("rank-second-help").textContent=state.format==="tournament"?"決勝まで。3位決定戦なし":"上位2"+(state.mode==="individual"?"人":"組")+"の順位";
+      byId("rank-third-help").textContent=state.format==="tournament"?"必要なら3位決定戦を追加":"上位3"+(state.mode==="individual"?"人":"組")+"の順位";
     }
     function renderCompetitionPreview(){
       const panel=byId("competition-preview"),summary=byId("preview-summary"),entrants=setupEntrants(),count=entrants.length;
@@ -1064,10 +1077,10 @@
       for(const [label,value] of [["対戦形式",labels[state.format]],["決定順位",state.rankLimit===1?"1位のみ":state.rankLimit===count?"全順位（1〜"+count+"位）":"1〜"+state.rankLimit+"位"],["参加"+(state.mode==="individual"?"者":"チーム"),count?count+(state.mode==="individual"?"人":"組"):"未確定"],["予定試合数",matches===null?"—":matches+"試合"]]){
         const stat=element("div","","summary-stat");stat.append(element("span",label),element("strong",value));summary.append(stat);
       }
-      byId("seed-info").textContent=state.format==="tournament"?(count<2?"参加者が揃うと組み合わせが確定します。":count+"組・上の並び順で対戦を編成。"+(count%2?"初戦に不戦進出あり。以降も奇数のラウンドでは不戦進出回数が少ない参加者を優先します。":"初戦の不戦進出なし。")+(state.mode==="auto"&&!validAssignments()?" 選手の所属はシャッフルで確定します。":"")):state.format==="league"?"参加者の並び順をもとに、全組み合わせを1回ずつ割り当てます。":"上の並び順が最初の投球順です。";
-      if(count<2){panel.append(element("p","参加者を2組以上設定すると、対戦表が表示されます。","step-help"));return;}
+      byId("seed-info").textContent=state.format==="tournament"?(count<2?"参加者が揃うと組み合わせが確定します。":count+(state.mode==="individual"?"人":"組")+"・上の並び順で対戦を編成。"+(count%2?"初戦に不戦進出あり。以降も奇数のラウンドでは不戦進出回数が少ない参加者を優先します。":"初戦の不戦進出なし。")+(state.mode==="auto"&&!validAssignments()?" 選手の所属はシャッフルで確定します。":"")):state.format==="league"?"参加者の並び順をもとに、全組み合わせを1回ずつ割り当てます。":"上の並び順が最初の投球順です。";
+      if(count<2){panel.append(element("p","参加者を2"+(state.mode==="individual"?"人":"組")+"以上設定すると、対戦表が表示されます。","step-help"));return;}
       if(!e){panel.append(element("h3","全員で1試合"),element("p",entrants.map(p=>p.name).join(" → ")+" の順に投球します。","step-help"));return;}
-      if(e.format==="tournament"&&count===2)panel.append(element("p","2組の場合は決勝1試合で優勝・準優勝が決まります。","step-help"));
+      if(e.format==="tournament"&&count===2)panel.append(element("p","参加者が2"+(state.mode==="individual"?"人":"組")+"の場合は決勝1試合で優勝・準優勝が決まります。","step-help"));
       panel.append(e.format==="league"?renderLeague(e):renderBracket(e));
     }
 

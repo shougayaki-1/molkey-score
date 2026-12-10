@@ -15,10 +15,12 @@ permissions:
   contents: read
 jobs:
   competition:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -26,6 +28,8 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/browser.test.cjs
+        env:
+          BASELINE_REF: 57c2ec5fdc6bca3898f14532ffc67c0a900aa8b4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
