@@ -26,7 +26,7 @@ function runTests(html){
     const document={createElement:()=>new Node(),getElementById:id=>{if(!nodes.has(id))nodes.set(id,new Node());return nodes.get(id);}};
     const localStorage={getItem:()=>data,setItem:(_,v)=>{data=v;}};
     const window={addEventListener(){},confirm(){return true;}};
-    return new Function("document","localStorage","window",script+`\nreturn {createEvent,advanceEvent,standings,replayGame,startGame,advanceMatch,switchMode,registerAction,replay,save,load,renderView,get state(){return state},byId};`)(document,localStorage,window);
+    return new Function("document","localStorage","window",script+`\nreturn {createEvent,advanceEvent,standings,replayGame,startGame,advanceMatch,selectMatch,changeRankLimit,availableMatches,switchMode,registerAction,replay,save,load,renderView,get state(){return state},byId};`)(document,localStorage,window);
   }
   let app=boot();
   const {createEvent,advanceEvent,standings,replayGame}=app;
@@ -74,6 +74,26 @@ function runTests(html){
   check(app.state.event.results.length===10,"app league complete");
   data=JSON.stringify({names:["Old A","Old B"],started:true,throws:[3,4],mode:"manual",missLimit:3,targetScore:50,resetScore:25});
   app=boot();check(app.replay().teams[0].score===3&&app.replay().teams[1].score===4&&app.state.rankLimit===1&&app.state.format==="single","legacy restore");
+  data=null;app=boot();app.switchMode("individual");app.state.manualNames=["A","B","C","D"];app.state.format="tournament";app.state.rankLimit=1;
+  app.byId("target-score").value="5";app.byId("reset-score").value="2";app.startGame();
+  const first=app.state.event.current.id,second=app.availableMatches(app.state.event)[0].id;
+  app.registerAction({type:"throw",points:2});check(app.selectMatch(second),"parallel select");app.registerAction({type:"throw",points:3});
+  app.byId("game-target-score").value="6";app.byId("game-reset-score").value="2";app.byId("game-miss-limit").value="3";app.byId("game-rules-form").fire("submit");
+  app=boot();check(app.state.event.current.id===second&&app.replay().teams[0].score===3&&app.replay().rules.targetScore===6,"parallel reload");
+  check(app.selectMatch(first)&&app.replay().teams[0].score===2&&app.replay().rules.targetScore===5,"isolated scores and rules");
+  app.registerAction({type:"skip"});app.registerAction({type:"throw",points:3});app.advanceMatch();
+  check(app.state.event.current.id===second&&app.replay().teams[0].score===3,"other game preserved on commit");
+  app.registerAction({type:"skip"});app.registerAction({type:"throw",points:3});app.advanceMatch();
+  check(app.state.event.matches.filter(m=>m.groupId==="TW").length===1,"final generated");
+  check(app.changeRankLimit(3)&&app.state.event.matches.some(m=>m.groupId==="TL"&&m.status==="ready"),"third place added");
+  check(app.changeRankLimit(1)&&app.state.event.matches.some(m=>m.groupId==="TL"&&m.status==="paused"),"third place paused");
+  app.changeRankLimit(3);const third=app.state.event.matches.find(m=>m.groupId==="TL");app.selectMatch(third.id);app.changeRankLimit(1);
+  check(third.status==="active","in-progress placement retained");app.registerAction({type:"throw",points:5});app.advanceMatch();
+  check(app.state.event.results.some(m=>m.id===third.id),"out-of-scope result retained");
+  data=null;app=boot();app.switchMode("individual");app.state.manualNames=["A","B","C"];app.state.rankLimit=1;app.byId("target-score").value="5";app.byId("reset-score").value="2";app.startGame();
+  app.registerAction({type:"throw",points:5});check(app.replay().ended,"single first place");app.changeRankLimit(2);check(!app.replay().ended&&app.replay().teams[0].rank===1,"single extension preserves winner");
+  app.registerAction({type:"throw",points:2});app.changeRankLimit(1);check(app.replay().ended&&app.replay().teams[1].score===2,"single shrink preserves throws");
+  app=boot();check(app.replay().teams[1].score===2&&app.replay().ended,"single rank reload");
   return checks;
 }
 console.log("Passed "+runTests(fs.readFileSync(path.join(__dirname,"../public/index.html"),"utf8"))+" checks");
