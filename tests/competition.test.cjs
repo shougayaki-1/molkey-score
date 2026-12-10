@@ -105,6 +105,19 @@ function runTests(html){
   app=boot();app.changeRankLimit(2);check(app.replay().teams[0].rank===1&&!app.replay().ended,"legacy single rank extension");
   data=JSON.stringify({names:["P2","P3"],started:true,actions:[{type:"throw",points:2}],rankLimit:3,format:"tournament",mode:"individual",gameRules:{targetScore:5,resetScore:2,missLimit:3},targetScore:5,resetScore:2,missLimit:3,event:{format:"tournament",entrants:entrants(4),limit:3,results:[{ids:[0,1],winner:0,scores:[5,2]}],placements:[],groups:[],group:{rank:1,bye:null,start:0},pending:[],current:{ids:[2,3],label:"1〜4位決定戦"},finished:false}});
   app=boot();check(app.state.event.version===2&&app.state.event.results.length===1&&app.state.event.current.id==="T-2"&&app.replay().teams[0].score===2,"legacy tournament restore");
+  // Complete tournaments with varied completion order and winner selection.
+  for(let n=2;n<=20;n++){
+    const e=createEvent("tournament",entrants(n),n);
+    let step=0;
+    while(!e.finished){
+      const candidates=app.availableMatches(e);
+      check(candidates.length>0,"no tournament deadlock "+n);
+      const m=candidates[(step*7+3)%candidates.length];
+      e.results.push({id:m.id,ids:m.ids,winner:m.ids[step%2],scores:step%2?[12,50]:[50,12]});
+      advanceEvent(e);check(++step<500,"out-of-order termination");
+    }
+    check(standings(e).length===n&&new Set(standings(e).map(x=>x.id)).size===n,"out-of-order full ranking "+n);
+  }
   return checks;
 }
 console.log("Passed "+runTests(fs.readFileSync(path.join(__dirname,"../public/index.html"),"utf8"))+" checks");

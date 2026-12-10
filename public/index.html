@@ -244,6 +244,9 @@
     .bracket-match[data-status="paused"], .bracket-match[data-status="waiting"] { background: var(--background); color: var(--muted); }
     .bracket-children { display: flex; flex-direction: column; gap: 16px; border-left: 2px solid var(--line); padding-left: 20px; position: relative; }
     .bracket-children > .bracket { position: relative; }
+    .bracket-children > .bracket:not(:first-child) { align-items: center; }
+    .match-switcher p { overflow-wrap: anywhere; }
+    .rank-controls input { max-width: 100%; }
     .bracket-children > .bracket::before { content: ""; width: 20px; height: 2px; background: var(--line); position: absolute; left: -20px; top: 50%; }
     .matrix { width: max-content !important; min-width: 100%; border-collapse: separate !important; border-spacing: 2px; }
     .matrix th,.matrix td { min-width: 70px; max-width: 150px; overflow-wrap: anywhere; text-align: center !important; font-size: .8rem; padding: 7px; }
@@ -330,7 +333,6 @@
 
     <section id="game" class="game" aria-label="試合" hidden>
       <section id="match-switcher" class="panel match-switcher" hidden></section>
-      <section id="rank-panel" class="panel" style="grid-column:1/-1" hidden></section>
       <div class="panel scoreboard">
         <table aria-label="得点表">
           <thead><tr><th id="entrant-column" scope="col">チーム</th><th scope="col">得点</th><th scope="col">連続ミス</th></tr></thead>
@@ -375,7 +377,8 @@
           </form>
         </details>
       </section>
-      <section id="event-panel" class="panel event-panel" hidden aria-live="polite"></section>
+      <section id="rank-panel" class="panel" style="grid-column:1/-1" hidden></section>
+      <section id="event-panel" class="panel event-panel" hidden></section>
       <details id="history" class="panel log" hidden>
         <summary>操作履歴</summary>
         <ol id="history-list"></ol>
@@ -829,7 +832,7 @@
           if(size%2)node.append(element("small",g?.bye!=null?"不戦進出 · "+e.entrants[g.bye].name+" → "+id+"W":"不戦進出枠 → "+id+"W"));
         }
         wrap.append(node);
-        if(size>1&&rank<=e.limit||size>1&&g?.expanded){
+        if(size>1&&(rank<=e.limit||g?.expanded)){
           const children=element("div","","bracket-children"),w=Math.ceil(size/2);
           children.append(draw(id+"W",rank,w,depth+1),draw(id+"L",rank+w,size-w,depth+1));wrap.append(children);
         }
@@ -1072,6 +1075,7 @@
         b.type="button";b.setAttribute("aria-pressed",String(e.current?.id===m.id));b.addEventListener("click",()=>selectMatch(m.id));list.append(b);
       }
       if(!active.length&&!ready.length)panel.append(element("p","対象試合はすべて確定しました。"));
+      if(active.length||ready.length)panel.append(element("p","参加者が重複しない試合を並行して開始できます。入力は選択中の1試合にのみ適用されます。","team-members"));
       panel.append(list);
     }
     function changeRankLimit(limit){
