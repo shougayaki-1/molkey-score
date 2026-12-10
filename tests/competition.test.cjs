@@ -26,7 +26,7 @@ function runTests(html){
     const document={createElement:()=>new Node(),getElementById:id=>{if(!nodes.has(id))nodes.set(id,new Node());return nodes.get(id);}};
     const localStorage={getItem:()=>data,setItem:(_,v)=>{data=v;}};
     const window={addEventListener(){},confirm(){return true;}};
-    return new Function("document","localStorage","window",script+`\nreturn {createEvent,advanceEvent,standings,replayGame,startGame,advanceMatch,selectMatch,changeRankLimit,availableMatches,switchMode,registerAction,replay,save,load,renderView,get state(){return state},byId};`)(document,localStorage,window);
+    return new Function("document","localStorage","window",script+`\nreturn {createEvent,advanceEvent,standings,replayGame,startGame,advanceMatch,selectMatch,changeRankLimit,availableMatches,tournamentPlan,chooseFormat,chooseRank,switchMode,registerAction,replay,save,load,renderView,get state(){return state},byId};`)(document,localStorage,window);
   }
   let app=boot();
   const {createEvent,advanceEvent,standings,replayGame}=app;
@@ -118,6 +118,18 @@ function runTests(html){
     }
     check(standings(e).length===n&&new Set(standings(e).map(x=>x.id)).size===n,"out-of-order full ranking "+n);
   }
+  for(let n=2;n<=20;n++)for(let limit=1;limit<=n;limit++){
+    const e=createEvent("tournament",entrants(n),limit),planned=app.tournamentPlan(e);
+    const ids=planned.rounds.flat().flatMap(g=>g.matches.map(m=>m.id));
+    check(new Set(ids).size===ids.length,"preview stable match IDs");
+    while(e.current){const m=e.current;e.results.push({id:m.id,ids:m.ids,winner:m.ids[0],scores:[50,20]});advanceEvent(e);}
+    check(planned.matchCount===e.results.length,"preview match count "+n+"/"+limit);
+  }
+  data=null;app=boot();app.switchMode("individual");app.state.manualNames=["A","B","C","D"];app.chooseFormat("tournament");app.chooseRank(3);
+  check(app.state.rankLimit===3&&app.state.format==="tournament","choice controls update state");
+  const plan=app.tournamentPlan(createEvent("tournament",entrants(4),3));
+  check(plan.matchCount===4&&plan.rounds[1].length===2,"4-person final and third place");
+  check(plan.nodes.get("TW-1").sources.every(s=>s.kind==="win")&&plan.nodes.get("TL-1").sources.every(s=>s.kind==="loss"),"winner and loser source links");
   return checks;
 }
 console.log("Passed "+runTests(fs.readFileSync(path.join(__dirname,"../public/index.html"),"utf8"))+" checks");
