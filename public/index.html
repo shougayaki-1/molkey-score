@@ -253,6 +253,7 @@
     .matrix th:first-child { position: sticky; left: 0; }
     .round-list { display: grid; gap: 8px; margin-top: 12px; }
     .round-list h3 { margin: 0; font-size: .9rem; }
+    #prize-memo,.prize-memo { width: 100%; min-height: 68px; resize: vertical; padding: 9px; border: 1px solid var(--line); border-radius: 9px; font: inherit; color: var(--text); background: var(--surface); }
     .rank-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
     @media(max-width:640px){ .match-switcher { grid-row: 1; padding: 12px; } .controls { grid-row: auto; } .preview-member { padding-left: 12px; } .preview-head,.preview-member { gap: 6px; } .event-panel { padding: 12px; } }
   </style>
@@ -307,6 +308,8 @@
         </label>
         <p id="competition-help" class="team-members"></p>
         <div id="competition-preview" class="event-preview" hidden></div>
+        <label for="prize-memo" class="field-title">順位別の特典・景品メモ（任意）</label>
+        <textarea id="prize-memo" rows="2" placeholder="1位：&#10;2位："></textarea>
       </div>
       <div class="rule-settings">
         <div class="rule-grid">
@@ -460,33 +463,42 @@
         if(result){result.id=m.id;m.status="done";m.winner=result.winner;m.scores=result.scores;}
       }
       if(e.format==="tournament"){
+        // Even rounds use fixed slots, allowing independent branches to progress.
+        // Odd rounds wait for all entrants before selecting a fair bye.
         for(let i=0;i<e.groups.length;i++){
-          const g=e.groups[i];
-          if(g.ids.length===1){
-            if(g.rank<=e.limit&&!e.placements.some(p=>p.id===g.ids[0]))e.placements.push({id:g.ids[0],rank:g.rank});
+          const g=e.groups[i],size=g.ids.length;
+          if(size===1){
+            if(g.ids[0]!=null&&g.rank<=e.limit&&!e.placements.some(p=>p.id===g.ids[0]))e.placements.push({id:g.ids[0],rank:g.rank});
             continue;
           }
-          let matches=e.matches.filter(m=>m.groupId===g.id);
-          if(!matches.length&&g.rank<=e.limit){
-            const ids=g.ids.slice();g.bye=null;
-            if(ids.length%2){
-              const j=ids.reduce((best,id,k)=>(g.byeCounts[id]||0)<(g.byeCounts[ids[best]]||0)?k:best,0);
-              g.bye=ids.splice(j,1)[0];
+          if(!g.slots&&g.rank<=e.limit&&(size%2===0||g.ids.every(id=>id!=null))){
+            g.slots=g.ids.map((_,j)=>j);g.bye=null;
+            if(size%2){
+              const j=g.slots.reduce((best,k)=>(g.byeCounts[g.ids[k]]||0)<(g.byeCounts[g.ids[best]]||0)?k:best,0);
+              g.bye=g.ids[j];g.slots.splice(g.slots.indexOf(j),1);
             }
-            const label=g.rank+"〜"+(g.rank+g.ids.length-1)+"位決定戦";
-            for(let k=0;k<ids.length;k+=2)e.matches.push({id:g.id+"-"+(k/2+1),groupId:g.id,ids:ids.slice(k,k+2),label,round:g.depth,status:"ready",actions:[]});
-            matches=e.matches.filter(m=>m.groupId===g.id);
           }
-          for(const m of matches){
-            if(m.status==="ready"&&g.rank>e.limit)m.status="paused";
-            else if(m.status==="paused"&&g.rank<=e.limit)m.status="ready";
+          if(!g.slots)continue;
+          const label=g.rank+"〜"+(g.rank+size-1)+"位決定戦";
+          const winners=g.bye==null?[]:[g.bye],losers=[];
+          const byeCounts={...g.byeCounts};if(g.bye!=null)byeCounts[g.bye]=(byeCounts[g.bye]||0)+1;
+          for(let k=0;k<g.slots.length;k+=2){
+            const id=g.id+"-"+(k/2+1),ids=g.slots.slice(k,k+2).map(j=>g.ids[j]);
+            let m=e.matches.find(x=>x.id===id);
+            if(!m&&g.rank<=e.limit&&ids.every(x=>x!=null)){
+              m={id,groupId:g.id,ids,label,round:g.depth,status:"ready",actions:[]};e.matches.push(m);
+            }
+            if(m?.status==="ready"&&g.rank>e.limit)m.status="paused";
+            else if(m?.status==="paused"&&g.rank<=e.limit)m.status="ready";
+            if(m?.status==="done"){winners.push(m.winner);losers.push(m.ids.find(x=>x!==m.winner));}
+            else{winners.push(null);losers.push(null);}
           }
-          if(matches.length&&matches.every(m=>m.status==="done")&&!g.expanded){
-            g.expanded=true;
-            const winners=(g.bye==null?[]:[g.bye]).concat(matches.map(m=>m.winner));
-            const losers=matches.map(m=>m.ids.find(id=>id!==m.winner));
-            const byeCounts={...g.byeCounts};if(g.bye!=null)byeCounts[g.bye]=(byeCounts[g.bye]||0)+1;
-            for(const [suffix,ids,rank] of [["W",winners,g.rank],["L",losers,g.rank+winners.length]])if(ids.length)e.groups.push({id:g.id+suffix,ids,rank,depth:g.depth+1,byeCounts,expanded:false});
+          g.expanded=true;
+          for(const [suffix,ids,rank] of [["W",winners,g.rank],["L",losers,g.rank+winners.length]]){
+            if(!ids.length)continue;
+            const id=g.id+suffix;let child=e.groups.find(x=>x.id===id);
+            if(!child){child={id,ids,rank,depth:g.depth+1,byeCounts,expanded:false};e.groups.push(child);}
+            else{child.ids=ids;child.byeCounts=byeCounts;}
           }
         }
       }
@@ -498,7 +510,7 @@
       if(e.results.length)e.lastMatch=e.matches.find(m=>m.id===e.results[e.results.length-1].id)||e.lastMatch;
     }
     function restoreEvent(s){
-      if(!s.event)return;
+      if(!s.event){if(s.started&&!s.initialRankLimit)s.initialRankLimit=s.rankLimit;return;}
       const old=s.event,selected=old.current||old.lastMatch;
       if(old.version!==2){
         const e=createEvent(old.format,old.entrants,old.limit);
@@ -610,6 +622,7 @@
         mode: "manual",
         format: "single", rankLimit: 1, event: null,
         teamNames: ["チーム1","チーム2"], individualNames: ["選手1","選手2"],
+        prizeMemo: "",
         rosterText: "",
         teamCount: 2,
         assignments: [],
@@ -675,6 +688,7 @@
           rankLimit: Number.isSafeInteger(saved.rankLimit)&&saved.rankLimit>=1?saved.rankLimit:1,
           initialRankLimit: Number.isSafeInteger(saved.initialRankLimit)&&saved.initialRankLimit>=1?saved.initialRankLimit:undefined,
           event: saved.event&&["league","tournament"].includes(saved.event.format)&&Array.isArray(saved.event.entrants)&&Array.isArray(saved.event.results)&&Array.isArray(saved.event.pending)&&Array.isArray(saved.event.groups)&&Array.isArray(saved.event.placements)&&(saved.event.finished||Array.isArray(saved.event.current?.ids))?saved.event:null,
+          prizeMemo: typeof saved.prizeMemo==="string"?saved.prizeMemo:"",
           rosterText: typeof saved.rosterText === "string" ? saved.rosterText : "",
           teamCount: Number.isSafeInteger(saved.teamCount) && saved.teamCount >= 2
             ? saved.teamCount : 2,
@@ -774,7 +788,19 @@
       const scores=matchScores(e,m);
       card.append(element("small",m.id+" · "+statusLabel(m)));
       m.ids.forEach((id,i)=>card.append(element("div",(m.winner===id?"勝 · ":"")+e.entrants[id].name+(scores?"　"+scores[i]+"点":""))));
-      if(m.groupId)card.append(element("small","勝者 → "+m.groupId+"W / 敗者 → "+m.groupId+"L","team-members"));
+      if(m.groupId){
+        const g=e.groups.find(x=>x.id===m.groupId),i=Number(m.id.split("-").pop())-1;
+        const destination=(suffix,slot,size)=>{
+          const child=e.groups.find(x=>x.id===g.id+suffix);
+          if(size===1)return g.id+suffix+"（順位）";
+          if(child?.slots){
+            const pos=child.slots.indexOf(slot);
+            return pos<0?g.id+suffix+"（不戦進出）":g.id+suffix+"-"+(Math.floor(pos/2)+1);
+          }
+          return g.id+suffix+"（組合せ確定待ち）";
+        };
+        card.append(element("small","勝者 → "+destination("W",i+(g.bye!=null?1:0),Math.ceil(g.ids.length/2))+" / 敗者 → "+destination("L",i,Math.floor(g.ids.length/2)),"team-members"));
+      }
       return card;
     }
     function renderBracket(e){
@@ -784,13 +810,23 @@
         node.append(element("h3","R"+depth+" · "+id+" · "+rank+(size>1?"〜"+(rank+size-1):"")+"位"));
         const matches=e.matches.filter(m=>m.groupId===id);
         if(size===1){
-          node.append(element("div",g?e.entrants[g.ids[0]].name+(e.placements.some(p=>p.id===g.ids[0])?" · 確定":" · 候補"):"進出者未確定","bracket-match"));
-        }else if(matches.length){
-          matches.forEach(m=>node.append(matchCard(e,m)));
-          if(g.bye!=null)node.append(element("div","不戦進出 · "+e.entrants[g.bye].name+" → "+id+"W","bracket-match"));
+          node.append(element("div",g&&g.ids[0]!=null?e.entrants[g.ids[0]].name+(e.placements.some(p=>p.id===g.ids[0])?" · 確定":" · 候補"):"進出者未確定","bracket-match"));
         }else{
-          for(let i=0;i<Math.floor(size/2);i++){const p=element("div","対戦 "+(i+1)+" · "+(rank>e.limit?"対象外":"進出者未確定"),"bracket-match");p.dataset.status="waiting";node.append(p);}
-          if(size%2)node.append(element("small","不戦進出枠 → "+id+"W"));
+          for(let i=0;i<Math.floor(size/2);i++){
+            const m=matches.find(x=>x.id===id+"-"+(i+1));
+            if(m)node.append(matchCard(e,m));
+            else{
+              const p=element("div","","bracket-match");p.dataset.status="waiting";
+              p.append(element("small",id+"-"+(i+1)+" · "+(rank>e.limit?"対象外":"進出者未確定")));
+              const slots=g?.slots?.slice(i*2,i*2+2);
+              for(let j=0;j<2;j++){
+                const entrant=slots&&g.ids[slots[j]];
+                p.append(element("div",entrant!=null?e.entrants[entrant].name:"対戦者未確定"));
+              }
+              node.append(p);
+            }
+          }
+          if(size%2)node.append(element("small",g?.bye!=null?"不戦進出 · "+e.entrants[g.bye].name+" → "+id+"W":"不戦進出枠 → "+id+"W"));
         }
         wrap.append(node);
         if(size>1&&rank<=e.limit||size>1&&g?.expanded){
@@ -903,6 +939,7 @@
     function renderSetup() {
       renderManual();
       formatInput.value=state.format;
+      byId("prize-memo").value=state.prizeMemo||"";
       playersInput.value = state.rosterText;
       teamCountInput.value = state.teamCount;
       missLimitInput.value = state.missLimit;
@@ -1058,6 +1095,10 @@
       const status=element("p","","team-members");
       apply.addEventListener("click",()=>{if(!changeRankLimit(Number(input.value)))status.textContent="1〜"+input.max+"の整数を指定してください。";});
       row.append(label,apply);panel.append(row,status,element("p",state.event?"確定済み・進行中の試合は保持します。総当たりは全組合せを実施します。":"確定した順位と投球履歴を保持します。","team-members"));
+      const memoLabel=element("label","順位別の特典・景品メモ（得点ルールとは独立）","field-title"),memo=element("textarea","","prize-memo");
+      memo.value=state.prizeMemo||"";memo.rows=2;memo.setAttribute("aria-label","順位別の特典・景品メモ");
+      memo.addEventListener("input",()=>{state.prizeMemo=memo.value;save();});
+      memoLabel.append(memo);panel.append(memoLabel);
     }
     function renderEvent(){
       const panel=byId("event-panel"),e=state.event;panel.hidden=!e;if(!e)return;panel.replaceChildren();
@@ -1184,6 +1225,7 @@
         refreshForm();
       });
     }
+    byId("prize-memo").addEventListener("input",()=>{state.prizeMemo=byId("prize-memo").value;save();});
     byId("shuffle").addEventListener("click", shuffleTeams);
 
     setup.addEventListener("submit", event => {
@@ -1242,7 +1284,7 @@
     });
     window.addEventListener("storage", event => {
       if (event.key === STORAGE_KEY) {
-        state = load();
+        state = load();restoreEvent(state);
         renderView();
       }
     });

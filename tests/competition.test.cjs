@@ -94,6 +94,17 @@ function runTests(html){
   app.registerAction({type:"throw",points:5});check(app.replay().ended,"single first place");app.changeRankLimit(2);check(!app.replay().ended&&app.replay().teams[0].rank===1,"single extension preserves winner");
   app.registerAction({type:"throw",points:2});app.changeRankLimit(1);check(app.replay().ended&&app.replay().teams[1].score===2,"single shrink preserves throws");
   app=boot();check(app.replay().teams[1].score===2&&app.replay().ended,"single rank reload");
+  const eight=createEvent("tournament",entrants(8),8);
+  for(const id of ["T-1","T-2"]){const m=eight.matches.find(x=>x.id===id);eight.results.push({id,ids:m.ids,winner:m.ids[0],scores:[50,10]});advanceEvent(eight);}
+  check(eight.matches.some(m=>m.id==="TW-1"&&m.status==="ready"),"next match ready before unrelated quarterfinals");
+  check(!eight.matches.some(m=>m.id==="TW-2"),"unresolved dependency not startable");
+  const lg=createEvent("league",entrants(5),5);lg.current.status="active";
+  check(app.availableMatches(lg).every(m=>m.ids.every(id=>!lg.current.ids.includes(id))),"busy participant excluded");
+  check(lg.matches.length===10,"odd league has ten unique matches");
+  data=JSON.stringify({names:["A","B","C"],started:true,actions:[{type:"throw",points:5}],rankLimit:1,format:"single",mode:"individual",gameRules:{targetScore:5,resetScore:2,missLimit:3},targetScore:5,resetScore:2,missLimit:3});
+  app=boot();app.changeRankLimit(2);check(app.replay().teams[0].rank===1&&!app.replay().ended,"legacy single rank extension");
+  data=JSON.stringify({names:["P2","P3"],started:true,actions:[{type:"throw",points:2}],rankLimit:3,format:"tournament",mode:"individual",gameRules:{targetScore:5,resetScore:2,missLimit:3},targetScore:5,resetScore:2,missLimit:3,event:{format:"tournament",entrants:entrants(4),limit:3,results:[{ids:[0,1],winner:0,scores:[5,2]}],placements:[],groups:[],group:{rank:1,bye:null,start:0},pending:[],current:{ids:[2,3],label:"1〜4位決定戦"},finished:false}});
+  app=boot();check(app.state.event.version===2&&app.state.event.results.length===1&&app.state.event.current.id==="T-2"&&app.replay().teams[0].score===2,"legacy tournament restore");
   return checks;
 }
 console.log("Passed "+runTests(fs.readFileSync(path.join(__dirname,"../public/index.html"),"utf8"))+" checks");
